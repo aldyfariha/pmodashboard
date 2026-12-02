@@ -7,6 +7,123 @@
     const carryoverPill = m => m.carryover ? `<span class="pill p-purple">↪ ${m.activeYears.join("→")}</span>` : "";
     const horizonPill = m => m.outOfHorizon ? `<span class="pill p-amber">Outside Horizon</span>` : "";
 
+    function statusPill(ts) {
+      const s = String(ts || "Not Started Yet").trim();
+      if (s === "Success" || s === "DONE") return `<span class="pill p-green">✓ ${esc(s)}</span>`;
+      if (s === "Success with Notes") return `<span class="pill p-teal">✓ ${esc(s)}</span>`;
+      if (s === "Partially Success") return `<span class="pill p-lime">◐ ${esc(s)}</span>`;
+      if (s === "ON Progress") return `<span class="pill p-blue">▶ ${esc(s)}</span>`;
+      if (isBaRejected(s)) return `<span class="pill p-rose">✕ ${esc(s)}</span>`;
+      if (s === "Pending") return `<span class="pill p-amber">⏸ ${esc(s)}</span>`;
+      if (s === "Freeze") return `<span class="pill p-slate">❄ ${esc(s)}</span>`;
+      if (s === "Internal MTSI") return `<span class="pill p-purple">★ ${esc(s)}</span>`;
+      return `<span class="pill p-gray">○ ${esc(s)}</span>`;
+    }
+
+    function reqRowClass(r) {
+      if (isBaRejected(r.testStatus)) return "req-row req-barej";
+      if (r.m.projStatus === "ON PROGRESS" && r.m.health === "OVERDUE") return "req-row req-overdue-act";
+      if (r.m.health === "OVERDUE") return "req-row req-overdue-done";
+      if (r.m.health === "AT RISK") return "req-row req-risk";
+      if (r.m.projStatus === "UNIDENTIFIED") return "req-row req-hold";
+      if (r.m.projStatus === "COMPLETED") return "req-row req-done";
+      if (r.m.projStatus === "ON PROGRESS") return "req-row req-active";
+      return "req-row req-notstarted";
+    }
+
+    function progColorFor(r) {
+      if (isBaRejected(r.testStatus)) return "#9d174d";
+      if (r.m.health === "OVERDUE") return "#b3261e";
+      if (r.m.health === "AT RISK") return "#d9820b";
+      if (r.progress >= 100) return "#0b7d5e";
+      return "#185aa0";
+    }
+
+    function prjRowClass(p, roll) {
+      if (p.status === "Archived") return "prj-row prj-archived";
+      if (roll.rollupHealth === "OVERDUE") return "prj-row prj-overdue";
+      if (roll.rollupHealth === "AT RISK") return "prj-row prj-risk";
+      if (roll.rollupHealth === "ON TRACK" && roll.avgProgress === 100) return "prj-row prj-done";
+      if (roll.rollupHealth === "ON TRACK") return "prj-row prj-ontrack";
+      return "prj-row prj-unassessed";
+    }
+
+    const HEALTH_RANK = { "OVERDUE": 0, "AT RISK": 1, "ON TRACK": 2, "UNASSESSED": 3 };
+    const QTR_MONTHS = { Q1: "Jan – Mar", Q2: "Apr – Jun", Q3: "Jul – Sep", Q4: "Oct – Dec" };
+
+    function sortRequestsList(list, sortKey) {
+      const arr = list.slice();
+      const cmp = (a, b) => {
+        if (sortKey === "period_asc") return (a.planStart || "").localeCompare(b.planStart || "") || a.title.localeCompare(b.title);
+        if (sortKey === "plan_end_asc") return (a.planEnd || "9999").localeCompare(b.planEnd || "9999");
+        if (sortKey === "health_prio") {
+          const ha = (a.m.projStatus === "ON PROGRESS" && a.m.health === "OVERDUE") ? -1 : (HEALTH_RANK[a.m.health] ?? 4);
+          const hb = (b.m.projStatus === "ON PROGRESS" && b.m.health === "OVERDUE") ? -1 : (HEALTH_RANK[b.m.health] ?? 4);
+          return (ha - hb) || (b.planStart || "").localeCompare(a.planStart || "");
+        }
+        if (sortKey === "progress_asc") return (a.progress - b.progress) || (b.planStart || "").localeCompare(a.planStart || "");
+        if (sortKey === "progress_desc") return (b.progress - a.progress) || (b.planStart || "").localeCompare(a.planStart || "");
+        if (sortKey === "status_asc") return (a.testStatus || "").localeCompare(b.testStatus || "") || (b.planStart || "").localeCompare(a.planStart || "");
+        if (sortKey === "title_asc") return (a.title || "").localeCompare(b.title || "");
+        return (b.planStart || "").localeCompare(a.planStart || "") || a.title.localeCompare(b.title);
+      };
+      arr.sort(cmp);
+      return arr;
+    }
+
+    function renderReqListToolbar(count) {
+      const s = ui.reqSort || "period_desc";
+      return `
+        <div class="list-toolbar">
+          <div class="list-toolbar-group">
+            <span>Showing <strong style="color:var(--ink);">${count}</strong> requests</span>
+            <label class="toggle-pill"><input type="checkbox" id="req-group-toggle" ${ui.reqGroupByQuarter ? "checked" : ""}/> Group by Year &amp; Quarter</label>
+          </div>
+          <div class="list-toolbar-group">
+            <span>Sort by:</span>
+            <select id="req-sort-select">
+              <option value="period_desc" ${s==="period_desc"?"selected":""}>Quarter &amp; Start Date (Newest First)</option>
+              <option value="period_asc" ${s==="period_asc"?"selected":""}>Quarter &amp; Start Date (Oldest First)</option>
+              <option value="plan_end_asc" ${s==="plan_end_asc"?"selected":""}>Planned Finish (Earliest First)</option>
+              <option value="health_prio" ${s==="health_prio"?"selected":""}>Health Priority (Overdue → At Risk)</option>
+              <option value="progress_asc" ${s==="progress_asc"?"selected":""}>Progress % (Lowest → Highest)</option>
+              <option value="progress_desc" ${s==="progress_desc"?"selected":""}>Progress % (Highest → Lowest)</option>
+              <option value="status_asc" ${s==="status_asc"?"selected":""}>Item Status (A → Z)</option>
+              <option value="title_asc" ${s==="title_asc"?"selected":""}>Title (A → Z)</option>
+            </select>
+          </div>
+        </div>
+      `;
+    }
+
+    function buildGroupedRequestRows(reqs, colSpan, renderRowFn) {
+      if (!reqs.length) return `<tr><td colspan="${colSpan}" class="muted">No requests match current filters.</td></tr>`;
+      const sortKey = ui.reqSort || "period_desc";
+      if (!ui.reqGroupByQuarter) {
+        return sortRequestsList(reqs, sortKey).map(r => renderRowFn(r, false)).join("");
+      }
+      const groups = new Map();
+      reqs.forEach(r => {
+        const key = `${r.m.originYear}-${r.m.quarter}`;
+        if (!groups.has(key)) groups.set(key, { year: r.m.originYear, quarter: r.m.quarter, items: [] });
+        groups.get(key).items.push(r);
+      });
+      const ascGroups = sortKey === "period_asc" || sortKey === "plan_end_asc";
+      const orderedGroups = Array.from(groups.values()).sort((a, b) => {
+        const cmp = (a.year - b.year) || a.quarter.localeCompare(b.quarter);
+        return ascGroups ? cmp : -cmp;
+      });
+      return orderedGroups.map(g => {
+        const sortedItems = sortRequestsList(g.items, sortKey);
+        const avg = Math.round(sortedItems.reduce((sum, x) => sum + (isBaRejected(x.testStatus) ? 100 : Number(x.progress || 0)), 0) / sortedItems.length);
+        const ot = sortedItems.filter(x => x.m.health === "ON TRACK").length;
+        const ar = sortedItems.filter(x => x.m.health === "AT RISK").length;
+        const od = sortedItems.filter(x => x.m.health === "OVERDUE").length;
+        const divider = `<tr class="q-divider-row"><td colspan="${colSpan}"><div class="q-divider-inner"><div class="q-badge"><span>${g.year} · ${g.quarter}</span><span class="q-months">(${QTR_MONTHS[g.quarter] || ""})</span></div><div class="q-meta"><span class="pill p-gray"><strong>${sortedItems.length}</strong> reqs</span><span class="pill p-teal">Avg <strong>${avg}%</strong></span>${ot?`<span class="pill p-green">${ot} On Track</span>`:""}${ar?`<span class="pill p-amber">${ar} At Risk</span>`:""}${od?`<span class="pill p-red">${od} Overdue</span>`:""}</div></div></td></tr>`;
+        return divider + sortedItems.map(r => renderRowFn(r, true)).join("");
+      }).join("");
+    }
+
     function pmoBadge(pmo) {
       const name = pmo.fullName || "Unassigned";
       const initials = name.split(" ").map(x => x[0]).slice(0, 2).join("").toUpperCase();
@@ -98,7 +215,11 @@
 
         const hist = getProjectPmoHistory(p.id);
         const histTag = hist.length > 1 ? ` <span class="pill p-purple" title="Has dated PMO handover history">+${hist.length - 1} prev</span>` : "";
-        return `<tr class="clickable" data-action="openProject" data-id="${esc(p.id)}">
+        const scRowCls = roll.rollupHealth === "OVERDUE" ? "req-row req-overdue-act"
+          : (roll.rollupHealth === "AT RISK" ? "req-row req-risk"
+          : (roll.rollupHealth === "ON TRACK" && roll.avgProgress === 100 ? "req-row req-done"
+          : (roll.rollupHealth === "ON TRACK" ? "req-row req-active" : "req-row req-notstarted")));
+        return `<tr class="clickable ${scRowCls}" data-action="openProject" data-id="${esc(p.id)}">
           <td><div class="link-title">${esc(p.name)}</div><div class="sub-line">${esc(p.id)} · ${esc(p.client)}</div></td>
           <td><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${pmoBadge(getPMO(p.pmoId))}${histTag}</div></td><td>${templatePill(p.template)}</td><td class="mono">${years.length?years.join(", "):"—"}</td>
           <td><strong>${roll.count}</strong>${pCarry?` <span class="muted">(${pCarry} ↪)</span>`:""}</td>
@@ -277,18 +398,50 @@
         const hist = getProjectPmoHistory(p.id);
         const hasMultiPmo = hist.length > 1;
         const reqPmoTag = r => hasMultiPmo ? ` <span class="pill p-teal" title="Auto-resolved PMO on ${esc(r.planStart)}">${esc(r.pmo.fullName)}</span>` : "";
-        let headers = [], rowsHtml = "";
         const actBtn = r => `<button type="button" class="btn btn-sm" data-action="openRequest" data-id="${esc(r.id)}">${w?"Edit":"View"}</button>`;
+        const periodBadge = (r, grouped) => grouped ? carryoverPill(r.m) : `<span class="mono">${r.m.originYear} ${r.m.quarter}</span> ${carryoverPill(r.m)}`;
+        let headers = [], renderRow;
         if (p.template === "QA_DELIVERY") {
-          headers = ["Request & Nodin","Period","Features & TC","Platform & Type","Plan vs Actual","Progress","Test Status","Health","Delivery","Action"];
-          rowsHtml = pReqs.map(r => `<tr><td><div class="link-title" data-action="openRequest" data-id="${esc(r.id)}">${esc(r.title)}</div><div class="sub-line mono">${esc(r.nodin||"—")} ${reqPmoTag(r)} ${horizonPill(r.m)}</div></td><td>${r.m.originYear} ${r.m.quarter}<div>${carryoverPill(r.m)}</div></td><td>${r.features||0} Feat · <strong>${r.testCases||0} TC</strong></td><td>${esc(r.platform||"—")}<div class="sub-line">${esc(r.testType||"Manual")}</div></td><td class="mono"><div>P: ${r.planStart}→${r.planEnd} (${r.m.planDur}d)</div><div class="sub-line">A: ${r.actualStart||"—"}→${r.actualEnd||"—"} ${r.m.actDur?`(${r.m.actDur}d)`:""}</div></td><td><div class="prog-wrap"><div class="prog-bar"><div class="prog-fill" style="width:${r.progress}%"></div></div><strong>${r.progress}%</strong></div></td><td>${esc(r.testStatus)}</td><td>${healthPill(r.m.health)}</td><td>${deliveryPill(r.m.delivery)}</td><td>${actBtn(r)}</td></tr>`).join("");
+          headers = ui.reqGroupByQuarter
+            ? ["Request & Nodin","Features & TC","Platform & Type","Plan vs Actual","Progress","Item Status","Health","Delivery","Action"]
+            : ["Request & Nodin","Period","Features & TC","Platform & Type","Plan vs Actual","Progress","Item Status","Health","Delivery","Action"];
+          renderRow = (r, grouped) => `<tr class="clickable ${reqRowClass(r)}" data-action="openRequest" data-id="${esc(r.id)}">
+            <td><div class="link-title">${esc(r.title)}</div><div class="sub-line mono">${esc(r.nodin||"—")} ${reqPmoTag(r)} ${grouped?carryoverPill(r.m):""} ${horizonPill(r.m)}</div></td>
+            ${grouped ? "" : `<td>${periodBadge(r, false)}</td>`}
+            <td>${r.features||0} Feat · <strong>${r.testCases||0} TC</strong></td>
+            <td>${esc(r.platform||"—")}<div class="sub-line">${esc(r.testType||"Manual")}</div></td>
+            <td class="mono"><div>P: ${r.planStart}→${r.planEnd} (${r.m.planDur}d)</div><div class="sub-line">A: ${r.actualStart||"—"}→${r.actualEnd||"—"} ${r.m.actDur?`(${r.m.actDur}d)`:""}</div></td>
+            <td><div class="prog-wrap"><div class="prog-bar"><div class="prog-fill" style="width:${r.progress}%;background:${progColorFor(r)};"></div></div><strong>${r.progress}%</strong></div></td>
+            <td>${statusPill(r.testStatus)}</td><td>${healthPill(r.m.health)}</td><td>${deliveryPill(r.m.delivery)}</td><td>${actBtn(r)}</td>
+          </tr>`;
         } else if (p.template === "IMPLEMENTATION") {
-          headers = ["Control Item","Period","Classification","Plan vs Actual","Progress","Test Status","Health","Delivery","Remarks","Action"];
-          rowsHtml = pReqs.map(r => `<tr><td><div class="link-title" data-action="openRequest" data-id="${esc(r.id)}">${esc(r.title)}</div><div class="sub-line">${esc(r.id)} ${reqPmoTag(r)} ${horizonPill(r.m)}</div></td><td>${r.m.originYear} ${r.m.quarter}<div>${carryoverPill(r.m)}</div></td><td><span class="pill p-gray">${esc(r.classification||"General")}</span></td><td class="mono"><div>P: ${r.planStart}→${r.planEnd} (${r.m.planDur}d)</div><div class="sub-line">A: ${r.actualStart||"—"}→${r.actualEnd||"—"} ${r.m.actDur?`(${r.m.actDur}d)`:""}</div></td><td><div class="prog-wrap"><div class="prog-bar"><div class="prog-fill" style="width:${r.progress}%"></div></div><strong>${r.progress}%</strong></div></td><td>${esc(r.testStatus)}</td><td>${healthPill(r.m.health)}</td><td>${deliveryPill(r.m.delivery)}</td><td class="muted" style="max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(r.remarks)}">${esc(r.remarks||"—")}</td><td>${actBtn(r)}</td></tr>`).join("");
+          headers = ui.reqGroupByQuarter
+            ? ["Control Item","Classification","Plan vs Actual","Progress","Item Status","Health","Delivery","Remarks","Action"]
+            : ["Control Item","Period","Classification","Plan vs Actual","Progress","Item Status","Health","Delivery","Remarks","Action"];
+          renderRow = (r, grouped) => `<tr class="clickable ${reqRowClass(r)}" data-action="openRequest" data-id="${esc(r.id)}">
+            <td><div class="link-title">${esc(r.title)}</div><div class="sub-line">${esc(r.id)} ${reqPmoTag(r)} ${grouped?carryoverPill(r.m):""} ${horizonPill(r.m)}</div></td>
+            ${grouped ? "" : `<td>${periodBadge(r, false)}</td>`}
+            <td><span class="pill p-gray">${esc(r.classification||"General")}</span></td>
+            <td class="mono"><div>P: ${r.planStart}→${r.planEnd} (${r.m.planDur}d)</div><div class="sub-line">A: ${r.actualStart||"—"}→${r.actualEnd||"—"} ${r.m.actDur?`(${r.m.actDur}d)`:""}</div></td>
+            <td><div class="prog-wrap"><div class="prog-bar"><div class="prog-fill" style="width:${r.progress}%;background:${progColorFor(r)};"></div></div><strong>${r.progress}%</strong></div></td>
+            <td>${statusPill(r.testStatus)}</td><td>${healthPill(r.m.health)}</td><td>${deliveryPill(r.m.delivery)}</td>
+            <td class="muted" style="max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(r.remarks)}">${esc(r.remarks||"—")}</td><td>${actBtn(r)}</td>
+          </tr>`;
         } else {
-          headers = ["Milestone Item","Period","Milestone Link","Plan vs Actual","Progress","Status","Health","Remarks","Action"];
-          rowsHtml = pReqs.map(r => `<tr><td><div class="link-title" data-action="openRequest" data-id="${esc(r.id)}">${esc(r.title)}</div><div class="sub-line">${esc(r.id)} ${reqPmoTag(r)} ${horizonPill(r.m)}</div></td><td>${r.m.originYear} ${r.m.quarter}<div>${carryoverPill(r.m)}</div></td><td>${r.milestoneLink?`<a href="${esc(r.milestoneLink)}" target="_blank" style="color:var(--primary);font-weight:600;">Open Link ↗</a>`:"—"}</td><td class="mono"><div>P: ${r.planStart}→${r.planEnd} (${r.m.planDur}d)</div><div class="sub-line">A: ${r.actualStart||"—"}→${r.actualEnd||"—"} ${r.m.actDur?`(${r.m.actDur}d)`:""}</div></td><td><div class="prog-wrap"><div class="prog-bar"><div class="prog-fill" style="width:${r.progress}%"></div></div><strong>${r.progress}%</strong></div></td><td>${esc(r.testStatus)}</td><td>${healthPill(r.m.health)}</td><td class="muted" style="max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(r.remarks)}">${esc(r.remarks||"—")}</td><td>${actBtn(r)}</td></tr>`).join("");
+          headers = ui.reqGroupByQuarter
+            ? ["Milestone Item","Milestone Link","Plan vs Actual","Progress","Item Status","Health","Remarks","Action"]
+            : ["Milestone Item","Period","Milestone Link","Plan vs Actual","Progress","Item Status","Health","Remarks","Action"];
+          renderRow = (r, grouped) => `<tr class="clickable ${reqRowClass(r)}" data-action="openRequest" data-id="${esc(r.id)}">
+            <td><div class="link-title">${esc(r.title)}</div><div class="sub-line">${esc(r.id)} ${reqPmoTag(r)} ${grouped?carryoverPill(r.m):""} ${horizonPill(r.m)}</div></td>
+            ${grouped ? "" : `<td>${periodBadge(r, false)}</td>`}
+            <td>${r.milestoneLink?`<a href="${esc(r.milestoneLink)}" target="_blank" style="color:var(--primary);font-weight:600;">Open Link ↗</a>`:"—"}</td>
+            <td class="mono"><div>P: ${r.planStart}→${r.planEnd} (${r.m.planDur}d)</div><div class="sub-line">A: ${r.actualStart||"—"}→${r.actualEnd||"—"} ${r.m.actDur?`(${r.m.actDur}d)`:""}</div></td>
+            <td><div class="prog-wrap"><div class="prog-bar"><div class="prog-fill" style="width:${r.progress}%;background:${progColorFor(r)};"></div></div><strong>${r.progress}%</strong></div></td>
+            <td>${statusPill(r.testStatus)}</td><td>${healthPill(r.m.health)}</td>
+            <td class="muted" style="max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(r.remarks)}">${esc(r.remarks||"—")}</td><td>${actBtn(r)}</td>
+          </tr>`;
         }
+        const rowsHtml = buildGroupedRequestRows(pReqs, headers.length, renderRow);
         const roll = computeProjectRollup(pReqs);
         return `
           <div class="page-head">
@@ -302,61 +455,114 @@
               ${w ? `<button type="button" class="btn" data-action="editProject" data-id="${esc(p.id)}">Edit Project</button><button type="button" class="btn" data-action="archiveProject" data-id="${esc(p.id)}">${p.status==="Archived"?"Reopen":"Archive"}</button><button type="button" class="btn btn-primary" data-action="newRequestForProject" data-id="${esc(p.id)}">+ Add Request</button>` : ""}
             </div>
           </div>
-          <div class="table-card"><div class="table-wrap"><table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${rowsHtml || `<tr><td colspan="${headers.length}" class="muted">No requests match current filter.</td></tr>`}</tbody></table></div></div>
+          <div class="table-card">
+            ${renderReqListToolbar(pReqs.length)}
+            <div class="table-wrap"><table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${rowsHtml}</tbody></table></div>
+          </div>
         `;
       }
+
+      const prjItems = prjs.map(p => {
+        const pReqs = reqs.filter(r => r.projectId === p.id);
+        const roll = computeProjectRollup(pReqs);
+        const carry = pReqs.filter(r => r.m.carryover).length;
+        const pDel = pReqs.filter(r => r.m.delivery !== "Undefined");
+        const otd = pDel.length ? Math.round((pDel.filter(r => r.m.delivery === "On Time").length / pDel.length) * 100) : null;
+        const hist = getProjectPmoHistory(p.id);
+        return { p, pReqs, roll, carry, otd, hist };
+      });
+
+      const ps = ui.prjSort || "name_asc";
+      prjItems.sort((a, b) => {
+        if (ps === "prog_desc") return (b.roll.avgProgress ?? -1) - (a.roll.avgProgress ?? -1) || a.p.name.localeCompare(b.p.name);
+        if (ps === "prog_asc") return (a.roll.avgProgress ?? 999) - (b.roll.avgProgress ?? 999) || a.p.name.localeCompare(b.p.name);
+        if (ps === "health_prio") return ((HEALTH_RANK[a.roll.rollupHealth] ?? 4) - (HEALTH_RANK[b.roll.rollupHealth] ?? 4)) || a.p.name.localeCompare(b.p.name);
+        if (ps === "reqs_desc") return (b.pReqs.length - a.pReqs.length) || a.p.name.localeCompare(b.p.name);
+        if (ps === "horizon_desc") return (b.p.horizonEnd || "").localeCompare(a.p.horizonEnd || "");
+        return a.p.name.localeCompare(b.p.name);
+      });
+
       return `
-        <div class="page-head"><div><h1>Projects Catalog</h1><p class="muted">One active PMO (Project Admin) per Project with time-based Handover History — requests automatically attribute by Planned Start date.</p></div>${w?`<button type="button" class="btn btn-primary" data-action="newProject">+ New Project</button>`:""}</div>
-        <div class="grid-3">
-          ${prjs.map(p => {
-            const pReqs = reqs.filter(r => r.projectId === p.id), carry = pReqs.filter(r => r.m.carryover).length;
-            const hist = getProjectPmoHistory(p.id);
-            const roll = computeProjectRollup(pReqs);
-            const progColor = roll.avgProgress === null ? "var(--muted)" : (roll.avgProgress >= 100 ? "var(--success)" : "var(--primary)");
-            return `<div class="card" style="cursor:pointer;display:flex;flex-direction:column;justify-content:space-between;gap:12px;" data-action="openProject" data-id="${esc(p.id)}">
-              <div>
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px;"><span class="mono muted">${esc(p.id)} · ${esc(p.client)}</span>${templatePill(p.template)}</div>
-                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">
-                  <div style="min-width:0;flex:1;">
-                    <div style="font-size:15.5px;font-weight:750;line-height:1.25;">${esc(p.name)}</div>
-                    <div class="muted" style="margin-top:3px;">${esc(p.category)} · ${esc(p.service)}</div>
-                    <div class="mono muted" style="margin-top:4px;">Horizon: ${esc(p.horizonStart)} → ${esc(p.horizonEnd)}</div>
-                    <div style="margin-top:9px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${pmoBadge(getPMO(p.pmoId))}${hist.length>1?`<span class="pill p-purple">${hist.length} periods</span>`:""}</div>
-                  </div>
-                  <div style="text-align:right;flex-shrink:0;display:flex;flex-direction:column;align-items:flex-end;gap:6px;padding-left:6px;">
-                    <div>
-                      <div style="font-size:27px;font-weight:850;line-height:1.05;letter-spacing:-0.02em;font-variant-numeric:tabular-nums;color:${progColor};">${roll.avgProgress!==null?roll.avgProgress+"%":"—"}</div>
-                      <div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted);margin-top:2px;">Progress</div>
-                    </div>
-                    ${healthPill(roll.rollupHealth)}
-                  </div>
+        <div class="page-head">
+          <div><h1>Projects Catalog (${prjItems.length})</h1><p class="muted">Master project portfolio list — click any project row to open its requests, or manage PMO handover history.</p></div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <select id="prj-sort-select" title="Sort Projects">
+              <option value="name_asc" ${ps==="name_asc"?"selected":""}>Sort: Name (A → Z)</option>
+              <option value="health_prio" ${ps==="health_prio"?"selected":""}>Sort: Health (Overdue First)</option>
+              <option value="prog_desc" ${ps==="prog_desc"?"selected":""}>Sort: Progress (High → Low)</option>
+              <option value="prog_asc" ${ps==="prog_asc"?"selected":""}>Sort: Progress (Low → High)</option>
+              <option value="reqs_desc" ${ps==="reqs_desc"?"selected":""}>Sort: Most Requests</option>
+              <option value="horizon_desc" ${ps==="horizon_desc"?"selected":""}>Sort: Latest Horizon</option>
+            </select>
+            ${w?`<button type="button" class="btn btn-primary" data-action="newProject">+ New Project</button>`:""}
+          </div>
+        </div>
+        <div class="prj-list">
+          ${prjItems.map(({ p, pReqs, roll, carry, otd, hist }) => {
+            const progColor = roll.avgProgress === null ? "var(--muted)"
+              : (roll.rollupHealth === "OVERDUE" ? "#b3261e"
+              : (roll.rollupHealth === "AT RISK" ? "#d9820b"
+              : (roll.avgProgress >= 100 ? "var(--success)" : "var(--primary)")));
+            const statusCls = p.status === "Archived" ? "p-amber" : (p.status === "On Hold" ? "p-slate" : "p-green");
+            return `<div class="${prjRowClass(p, roll)}" data-action="openProject" data-id="${esc(p.id)}">
+              <div class="prj-main">
+                <div class="prj-meta-top">
+                  <span class="pill p-gray mono" style="font-weight:750;">${esc(p.id)}</span>
+                  <strong style="color:var(--ink);">${esc(p.client)}</strong>
+                  ${templatePill(p.template)}
+                  <span class="pill ${statusCls}">${esc(p.status)}</span>
+                  <span>${esc(p.category)} · ${esc(p.service)}</span>
+                </div>
+                <div class="prj-name">${esc(p.name)}</div>
+                <div class="prj-meta-bottom">
+                  <span style="display:inline-flex;align-items:center;gap:6px;">${pmoBadge(getPMO(p.pmoId))}${hist.length>1?`<span class="pill p-purple">${hist.length} PMO periods</span>`:""}</span>
+                  <span class="mono">Horizon: <strong>${esc(p.horizonStart)}</strong> → <strong>${esc(p.horizonEnd)}</strong></span>
+                  <span><strong>${pReqs.length}</strong> reqs · <strong>${roll.done}</strong> Done · <strong>${roll.active}</strong> Active${carry?` · <span style="color:var(--purple);font-weight:700;">${carry} ↪</span>`:""}</span>
+                  ${otd !== null ? `<span>OTD: <strong style="color:${otd>=80?'var(--success)':(otd>=60?'var(--warning)':'var(--error)')};">${otd}%</strong></span>` : ""}
                 </div>
               </div>
-              <div style="padding-top:10px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-size:12px;gap:6px;flex-wrap:wrap;">
-                <span><strong>${pReqs.length}</strong> reqs ${carry?`(${carry} ↪)`:""}</span>
-                <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                  <button type="button" class="btn btn-sm" data-action="openPmoHistory" data-id="${esc(p.id)}">PMO History</button>
-                  ${w ? `<button type="button" class="btn btn-sm" data-action="editProject" data-id="${esc(p.id)}">Edit</button><button type="button" class="btn btn-sm btn-primary" data-action="newRequestForProject" data-id="${esc(p.id)}">+ Req</button>` : ""}
+              <div class="prj-right">
+                <div class="prj-metric-col">
+                  <div class="prj-pct" style="color:${progColor};">${roll.avgProgress!==null?roll.avgProgress+"%":"—"}</div>
+                  ${roll.avgProgress!==null?`<div class="prog-bar" style="width:128px;height:7px;"><div class="prog-fill" style="width:${roll.avgProgress}%;background:${progColor};"></div></div>`:""}
+                  ${healthPill(roll.rollupHealth)}
+                </div>
+                <div class="prj-actions">
+                  <button type="button" class="btn btn-sm" data-action="openPmoHistory" data-id="${esc(p.id)}">PMO History${hist.length>1?` (${hist.length})`:""}</button>
+                  ${w ? `<div class="prj-actions-row"><button type="button" class="btn btn-sm" style="flex:1;" data-action="editProject" data-id="${esc(p.id)}">Edit</button><button type="button" class="btn btn-sm btn-primary" style="flex:1;" data-action="newRequestForProject" data-id="${esc(p.id)}">+ Req</button></div>` : ""}
                 </div>
               </div>
             </div>`;
-          }).join("") || `<p class="muted">No projects match current filters.</p>`}
+          }).join("") || `<div class="card"><p class="muted" style="margin:0;">No projects match current filters.</p></div>`}
         </div>
       `;
     }
 
     function renderAllRequests(data) {
       const { requests: reqs } = data;
-      const rows = reqs.map(r => `<tr class="clickable" data-action="openRequest" data-id="${esc(r.id)}">
-        <td><div class="link-title">${esc(r.title)}</div><div class="sub-line">${esc(r.id)} · ${esc(r.p.name)} (${esc(r.p.client)}) ${horizonPill(r.m)}</div></td>
-        <td>${pmoBadge(r.pmo)}</td><td>${templatePill(r.p.template)}</td><td>${r.m.originYear} ${r.m.quarter}<div>${carryoverPill(r.m)}</div></td>
-        <td><div class="prog-wrap"><div class="prog-bar"><div class="prog-fill" style="width:${r.progress}%"></div></div><strong>${r.progress}%</strong></div></td>
-        <td>${esc(r.testStatus)}</td><td>${healthPill(r.m.health)}</td><td>${deliveryPill(r.m.delivery)}</td>
+      const headers = ui.reqGroupByQuarter
+        ? ["Request & Project","PMO","Template","Schedule","Progress","Item Status","Health","Delivery","Remarks"]
+        : ["Request & Project","PMO","Template","Period / Travel","Progress","Item Status","Health","Delivery","Remarks"];
+      const renderRow = (r, grouped) => `<tr class="clickable ${reqRowClass(r)}" data-action="openRequest" data-id="${esc(r.id)}">
+        <td><div class="link-title">${esc(r.title)}</div><div class="sub-line">${esc(r.id)} · <strong>${esc(r.p.name)}</strong> (${esc(r.p.client)}) ${grouped?carryoverPill(r.m):""} ${horizonPill(r.m)}</div></td>
+        <td>${pmoBadge(r.pmo)}</td>
+        <td>${templatePill(r.p.template)}</td>
+        ${grouped
+          ? `<td class="mono"><div>${r.planStart} → ${r.planEnd}</div><div class="sub-line">${r.m.planDur??"—"}d plan</div></td>`
+          : `<td>${r.m.originYear} ${r.m.quarter}<div>${carryoverPill(r.m)}</div></td>`}
+        <td><div class="prog-wrap"><div class="prog-bar"><div class="prog-fill" style="width:${r.progress}%;background:${progColorFor(r)};"></div></div><strong>${r.progress}%</strong></div></td>
+        <td>${statusPill(r.testStatus)}</td>
+        <td>${healthPill(r.m.health)}</td>
+        <td>${deliveryPill(r.m.delivery)}</td>
         <td class="muted" style="max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(r.remarks)}">${esc(r.remarks||"—")}</td>
-      </tr>`).join("");
+      </tr>`;
+      const rows = buildGroupedRequestRows(reqs, headers.length, renderRow);
       return `
-        <div class="page-head"><div><h1>All Requests Ledger</h1><p class="muted">Unified multi-year ledger across all projects.</p></div><div style="display:flex;gap:7px;"><button type="button" class="btn" data-action="exportCsv">Export Filtered CSV (${reqs.length})</button>${canWrite()?`<button type="button" class="btn btn-primary" data-action="newRequest">+ New Request</button>`:""}</div></div>
-        <div class="table-card"><div class="table-wrap"><table><thead><tr><th>Request &amp; Project</th><th>PMO</th><th>Template</th><th>Period / Travel</th><th>Progress</th><th>Test Status</th><th>Health</th><th>Delivery</th><th>Remarks</th></tr></thead><tbody>${rows || `<tr><td colspan="9" class="muted">No requests match current filters.</td></tr>`}</tbody></table></div></div>
+        <div class="page-head"><div><h1>All Requests Ledger</h1><p class="muted">Unified multi-year ledger across all projects with quarter separators and sorting.</p></div><div style="display:flex;gap:7px;"><button type="button" class="btn" data-action="exportCsv">Export Filtered CSV (${reqs.length})</button>${canWrite()?`<button type="button" class="btn btn-primary" data-action="newRequest">+ New Request</button>`:""}</div></div>
+        <div class="table-card">
+          ${renderReqListToolbar(reqs.length)}
+          <div class="table-wrap"><table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>
+        </div>
       `;
     }
 

@@ -389,19 +389,27 @@ async function createSession(db: SupabaseClient, user: any, actionName: string) 
 
 async function assertSession(db: SupabaseClient, token: string, allowedRoles: readonly string[]) {
   if (!token) throw new Error("SESSION_EXPIRED: Please sign in again.");
-  const { data: sess } = await db.from("app_sessions").select("*").eq("token", token).maybeSingle();
+  const { data: sess } = await db
+    .from("app_sessions")
+    .select("token, expires_at, user_id, app_users(*)")
+    .eq("token", token)
+    .maybeSingle();
   if (!sess || Date.parse(sess.expires_at) < Date.now()) {
     if (sess) await db.from("app_sessions").delete().eq("token", token);
     throw new Error("SESSION_EXPIRED: Your session expired after 15 minutes of inactivity.");
   }
-  const { data: user } = await db.from("app_users").select("*").eq("user_id", sess.user_id).maybeSingle();
+  const user: any = Array.isArray((sess as any).app_users) ? (sess as any).app_users[0] : (sess as any).app_users;
   if (!user) throw new Error("User account not found.");
   if (user.status !== "Active") throw new Error("Account is disabled.");
   if (!allowedRoles.includes(user.role)) {
     throw new Error(`Permission denied. Required role: ${allowedRoles.join(" or ")}.`);
   }
-  const nextExp = new Date(Date.now() + SESSION_TTL_MS).toISOString();
-  await db.from("app_sessions").update({ expires_at: nextExp }).eq("token", token);
+  // Only extend DB session row if more than 2 minutes have elapsed (saves 1 DB round-trip on rapid writes)
+  const remainingMs = Date.parse(sess.expires_at) - Date.now();
+  if (remainingMs < SESSION_TTL_MS - 120000) {
+    const nextExp = new Date(Date.now() + SESSION_TTL_MS).toISOString();
+    await db.from("app_sessions").update({ expires_at: nextExp }).eq("token", token);
+  }
   return user;
 }
 
@@ -414,14 +422,19 @@ async function normalizeProjectHistory(db: SupabaseClient, projectId: string) {
   if (error) throw new Error(error.message);
   const mine = mineRaw ?? [];
 
+  const updatePromises: Promise<any>[] = [];
   for (let i = 0; i < mine.length; i++) {
     const nextTo = i < mine.length - 1 ? shiftDateDays(cleanDate(mine[i + 1].effective_from), -1) : null;
     if (cleanDate(mine[i].effective_to) !== (nextTo || "")) {
-      await db.from("project_pmo_history").update({ effective_to: nextTo }).eq("history_id", mine[i].history_id);
+      mine[i].effective_to = nextTo;
+      updatePromises.push(db.from("project_pmo_history").update({ effective_to: nextTo }).eq("history_id", mine[i].history_id));
     }
   }
   const latestPmoId = mine.length ? mine[mine.length - 1].pmo_user_id : null;
-  await db.from("projects").update({ pmo_user_id: latestPmoId, updated_at: new Date().toISOString() }).eq("project_id", projectId);
+  updatePromises.push(
+    db.from("projects").update({ pmo_user_id: latestPmoId, updated_at: new Date().toISOString() }).eq("project_id", projectId)
+  );
+  await Promise.all(updatePromises);
   return latestPmoId || "";
 }
 
@@ -666,8 +679,12 @@ async function handleRpc(fn: string, args: any[]): Promise<any> {
     if (horizonEnd < horizonStart) throw new Error("Time Horizon End must be on or after Start.");
     if (!["QA_DELIVERY", "IMPLEMENTATION", "INTERNAL_PRODUCT"].includes(template)) throw new Error("Invalid Project Template.");
 
-    const { data: allPrjs } = await db.from("projects").select("*");
-    const projects = allPrjs ?? [];
+    const [prjRes, histAllRes] = await Promise.all([
+      db.from("projects").select("project_id, project_name, pmo_user_id, horizon_start, horizon_end"),
+      db.from("project_pmo_history").select("history_id, project_id, pmo_user_id"),
+    ]);
+    const projects = prjRes.data ?? [];
+    const allHist = histAllRes.data ?? [];
     const existing = payload.id ? projects.find((p: any) => p.project_id === payload.id) : null;
 
     if (pmoId) {
@@ -698,31 +715,35 @@ async function handleRpc(fn: string, args: any[]): Promise<any> {
       }).eq("project_id", savedId);
       if (error) throw new Error(error.message);
 
-      await appendLog(db, actor.email, displayName(actor), "PROJECT", savedId, "UPDATE", `Updated project ${name}`);
-
+      const postTasks: Promise<any>[] = [
+        appendLog(db, actor.email, displayName(actor), "PROJECT", savedId, "UPDATE", `Updated project ${name}`),
+      ];
       if (horizonChanged) {
-        const { data: reqs } = await db.from("requests").select("*").eq("project_id", savedId);
-        for (const r of reqs ?? []) {
-          const m = computeRequestMetrics(r, { horizon_start: horizonStart, horizon_end: horizonEnd });
-          await db.from("requests").update(m).eq("request_id", r.request_id);
-        }
+        postTasks.push((async () => {
+          const { data: reqs } = await db.from("requests").select("*").eq("project_id", savedId);
+          const upserts = (reqs ?? []).map((r: any) => ({
+            ...r,
+            ...computeRequestMetrics(r, { horizon_start: horizonStart, horizon_end: horizonEnd }),
+            updated_at: nowIso,
+          }));
+          if (upserts.length) await db.from("requests").upsert(upserts, { onConflict: "request_id" });
+        })());
       }
       if (pmoChanged) {
-        const { data: histRows } = await db.from("project_pmo_history").select("*").eq("project_id", savedId);
-        const mine = histRows ?? [];
+        const mine = allHist.filter((h: any) => h.project_id === savedId);
         if (mine.length === 0 && pmoId) {
-          const { data: allH } = await db.from("project_pmo_history").select("history_id");
-          const hid = nextSeqId((allH ?? []).map((h: any) => h.history_id), "PMH-", 4);
-          await db.from("project_pmo_history").insert({
+          const hid = nextSeqId(allHist.map((h: any) => h.history_id), "PMH-", 4);
+          postTasks.push(db.from("project_pmo_history").insert({
             history_id: hid, project_id: savedId, pmo_user_id: pmoId,
             effective_from: horizonStart || todayWib(), effective_to: null,
             handover_note: "Initial PMO assignment", created_by: actor.email,
-          });
+          }) as any);
         } else if (mine.length === 1) {
-          if (pmoId) await db.from("project_pmo_history").update({ pmo_user_id: pmoId }).eq("history_id", mine[0].history_id);
-          else await db.from("project_pmo_history").delete().eq("history_id", mine[0].history_id);
+          if (pmoId) postTasks.push(db.from("project_pmo_history").update({ pmo_user_id: pmoId }).eq("history_id", mine[0].history_id) as any);
+          else postTasks.push(db.from("project_pmo_history").delete().eq("history_id", mine[0].history_id) as any);
         }
       }
+      await Promise.all(postTasks);
     } else {
       if (projects.some((p: any) => String(p.project_name).toLowerCase() === name.toLowerCase())) {
         throw new Error(`Project name "${name}" already exists.`);
@@ -734,17 +755,18 @@ async function handleRpc(fn: string, args: any[]): Promise<any> {
         status, notes,
       });
       if (error) throw new Error(error.message);
-      await appendLog(db, actor.email, displayName(actor), "PROJECT", savedId, "CREATE", `Created project ${name} (${template})`);
-
+      const createTasks: Promise<any>[] = [
+        appendLog(db, actor.email, displayName(actor), "PROJECT", savedId, "CREATE", `Created project ${name} (${template})`),
+      ];
       if (pmoId) {
-        const { data: allH } = await db.from("project_pmo_history").select("history_id");
-        const hid = nextSeqId((allH ?? []).map((h: any) => h.history_id), "PMH-", 4);
-        await db.from("project_pmo_history").insert({
+        const hid = nextSeqId(allHist.map((h: any) => h.history_id), "PMH-", 4);
+        createTasks.push(db.from("project_pmo_history").insert({
           history_id: hid, project_id: savedId, pmo_user_id: pmoId,
           effective_from: horizonStart || todayWib(), effective_to: null,
           handover_note: "Initial PMO assignment", created_by: actor.email,
-        });
+        }) as any);
       }
+      await Promise.all(createTasks);
     }
 
     const { data: histAll } = await db.from("project_pmo_history").select("*").order("effective_from");
@@ -769,16 +791,18 @@ async function handleRpc(fn: string, args: any[]): Promise<any> {
     if (!pmoId) throw new Error("Responsible PMO is required.");
     if (!effectiveFrom) throw new Error("Effective From date is required.");
 
-    const { data: targetPmo } = await db.from("app_users").select("role").eq("user_id", pmoId).maybeSingle();
+    const [targetPmoRes, prjRes, allHistRes] = await Promise.all([
+      db.from("app_users").select("role").eq("user_id", pmoId).maybeSingle(),
+      db.from("projects").select("*").eq("project_id", projectId).maybeSingle(),
+      db.from("project_pmo_history").select("*"),
+    ]);
+    const targetPmo = targetPmoRes.data;
     if (!targetPmo || !ASSIGNABLE_ROLES.includes(targetPmo.role)) {
       throw new Error("Only Project Admin users can be assigned to a project.");
     }
-
-    const { data: prj } = await db.from("projects").select("*").eq("project_id", projectId).maybeSingle();
+    const prj = prjRes.data;
     if (!prj) throw new Error("Project not found.");
-
-    const { data: allHist } = await db.from("project_pmo_history").select("*");
-    const histList = allHist ?? [];
+    const histList = allHistRes.data ?? [];
     const dateDup = histList.find(
       (h: any) => h.project_id === projectId && h.history_id !== historyId && cleanDate(h.effective_from) === effectiveFrom
     );
@@ -794,29 +818,33 @@ async function handleRpc(fn: string, args: any[]): Promise<any> {
       const prevPmoId = cleanText(prj.pmo_user_id);
       const prjHorizonStart = cleanDate(prj.horizon_start);
       const usedIds = histList.map((h: any) => h.history_id);
+      const rowsToInsert: any[] = [];
 
       if (existingForPrj.length === 0 && prevPmoId && prevPmoId !== pmoId && prjHorizonStart && effectiveFrom > prjHorizonStart) {
         const seedId = nextSeqId(usedIds, "PMH-", 4);
         usedIds.push(seedId);
-        await db.from("project_pmo_history").insert({
+        rowsToInsert.push({
           history_id: seedId, project_id: projectId, pmo_user_id: prevPmoId,
           effective_from: prjHorizonStart, effective_to: null,
           handover_note: "Previous PMO before handover", created_by: actor.email,
         });
       }
       const newId = nextSeqId(usedIds, "PMH-", 4);
-      const { error } = await db.from("project_pmo_history").insert({
+      rowsToInsert.push({
         history_id: newId, project_id: projectId, pmo_user_id: pmoId,
         effective_from: effectiveFrom, effective_to: null,
         handover_note: note, created_by: actor.email,
       });
+      const { error } = await db.from("project_pmo_history").insert(rowsToInsert);
       if (error) throw new Error(error.message);
     }
 
     const latestPmoId = await normalizeProjectHistory(db, projectId);
-    await appendLog(db, actor.email, displayName(actor), "PMO_HANDOVER", projectId, historyId ? "UPDATE" : "HANDOVER", `${prj.project_name} -> ${pmoId} from ${effectiveFrom}`);
-    const { data: refreshed } = await db.from("project_pmo_history").select("*").order("effective_from");
-    return { ok: true, projectId, latestPmoId, pmoHistory: (refreshed ?? []).map(formatHistory) };
+    const [, refreshedRes] = await Promise.all([
+      appendLog(db, actor.email, displayName(actor), "PMO_HANDOVER", projectId, historyId ? "UPDATE" : "HANDOVER", `${prj.project_name} -> ${pmoId} from ${effectiveFrom}`),
+      db.from("project_pmo_history").select("*").order("effective_from"),
+    ]);
+    return { ok: true, projectId, latestPmoId, pmoHistory: (refreshedRes.data ?? []).map(formatHistory) };
   }
 
   if (fn === "deleteProjectPmoHandover") {

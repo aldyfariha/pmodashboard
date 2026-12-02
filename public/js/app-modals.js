@@ -601,6 +601,9 @@
     document.addEventListener("change", function (ev) {
       const t = ev.target;
       if (t.id === "f-older-year") { if (t.value) { ui.year = t.value; render(); } return; }
+      if (t.id === "req-sort-select") { ui.reqSort = t.value; render(); return; }
+      if (t.id === "req-group-toggle") { ui.reqGroupByQuarter = !!t.checked; render(); return; }
+      if (t.id === "prj-sort-select") { ui.prjSort = t.value; render(); return; }
       if (t.dataset && t.dataset.filter) { render(); return; }
       if (t.id === "rf-prj") { syncRequestProjectUI(); return; }
       if (t.dataset && t.dataset.live) { updateReqLivePreview(); return; }

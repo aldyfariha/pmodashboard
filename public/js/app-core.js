@@ -53,7 +53,10 @@ const IDLE_LIMIT_MS = 15 * 60 * 1000; // 15 minutes
       ganttZoom: "month",
       collapsedGroups: new Set(),
       advOpen: false,
-      year: "ALL"
+      year: "ALL",
+      reqSort: "period_desc",
+      reqGroupByQuarter: true,
+      prjSort: "name_asc"
     };
 
     const isAdmin = () => currentUser && currentUser.role === "Admin";
