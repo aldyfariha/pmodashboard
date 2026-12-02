@@ -1,0 +1,10 @@
+{
+  "name": "bajau-projects-dashboard",
+  "version": "4.0.0",
+  "private": true,
+  "type": "module",
+  "description": "BAJAU PROJECTS DASHBOARD — Multi-Year PMO Portal on Vercel + Supabase PostgreSQL",
+  "scripts": {
+    "dev": "vercel dev"
+  }
+}
