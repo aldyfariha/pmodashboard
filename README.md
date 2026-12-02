@@ -1,6 +1,9 @@
-# BAJAU PROJECTS DASHBOARD (v4.0 — Vercel + Supabase PostgreSQL)
+# BAJAU PROJECTS DASHBOARD (v4.1 — Vercel + Supabase PostgreSQL)
 
-Multi-year PMO Project Summary, Interactive Freeze-Pane Gantt Timeline, Time-Based PMO Handover History, and Executive Analytics Portal powered by **Vercel** + **Supabase PostgreSQL**.
+Multi-year PMO Project Summary, Interactive Freeze-Pane Gantt Timeline, Time-Based PMO Handover History, and Executive Analytics Portal powered by **Vercel (`sin1` Singapore)** + **Supabase PostgreSQL (`ap-southeast-1`)**.
+
+> 📘 **Baca Panduan Lengkap & Dokumentasi Produk:** [**PRODUCT_KNOWLEDGE.md**](./PRODUCT_KNOWLEDGE.md)  
+> *(Berisi daftar fitur, panduan pengguna, aturan bisnis & warna status, diagram swimlane, arsitektur sistem, skema database, dan QnA.)*
 
 ## Architecture
 - **Frontend**: `public/index.html` — Single-page executive dashboard (Grand Dashboard, Frozen Gantt, Projects Catalog with Progress % & Health, All Requests Ledger, PMO Performance, Admin Panel, CSV Export).
