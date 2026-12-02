@@ -132,7 +132,7 @@ Saat mengklik sebuah proyek (atau membuka menu **All Requests**):
 
 ### 📈 F. PMO Performance Analytics
 Mengevaluasi beban kerja dan kinerja tiap **Project Admin**:
-- **Workload & Health by PMO:** Bar bertumpuk memperlihatkan volume request + komposisi kesehatan.
+- **Workload & Health by PMO:** Bar bertumpuk penuh **100% per PMO** memperlihatkan proporsi kesehatan (*On Track, At Risk, Overdue, Unassessed*) lengkap dengan legenda warna, tooltip jumlah per segmen, serta angka total request & TC di atas bar.
 - **On-Time Delivery Rate:** Persentase ketepatan penyelesaian per PMO.
 - **Interactive Drilldown:** Klik baris/bar PMO mana saja untuk membuka kartu profil metrik detail atau langsung memfilter seluruh dashboard ke PMO tersebut.
 - **Kredit Historis Akurat:** Jika terjadi handover, request lama tetap dihitung ke PMO lama dan request baru ke PMO baru.
@@ -479,5 +479,5 @@ A: Sangat mudah! Karena seluruh database sudah menggunakan **PostgreSQL standar*
 
 | Versi | Tanggal | Ringkasan Perubahan Utama |
 |---|---|---|
-| **v4.1** | 2 Des 2026 | • Projects Catalog diubah menjadi **Executive Project List** penuh dengan tipografi bold & Sort Projects.<br/>• Penambahan **Color Coding** kaya untuk 10 Item Status + row tinting di semua daftar.<br/>• Judul pemisah otomatis **Year & Quarter** (`2026 · Q4 (Oct – Dec)`) + **Sort By** (8 opsi) & toggle grouping di Project Detail & All Requests.<br/>• Migrasi region Vercel Serverless ke **Singapore (`sin1`)** + optimasi query paralel di `pmo-api` (~5× lebih cepat).<br/>• Pembuatan dokumen `PRODUCT_KNOWLEDGE.md`. |
+| **v4.1** | 2 Des 2026 | • Projects Catalog diubah menjadi **Executive Project List** penuh dengan tipografi bold & Sort Projects.<br/>• Penambahan **Color Coding** kaya untuk 10 Item Status + row tinting di semua daftar.<br/>• Judul pemisah otomatis **Year & Quarter** (`2026 · Q4 (Oct – Dec)`) + **Sort By** (8 opsi) & toggle grouping di Project Detail & All Requests.<br/>• Bar **Workload & Health by PMO** diubah menjadi **100% full-width** per PMO lengkap dengan legenda warna & tooltip detail.<br/>• Migrasi region Vercel Serverless ke **Singapore (`sin1`)** + optimasi query paralel di `pmo-api` (~5× lebih cepat).<br/>• Pembuatan dokumen `PRODUCT_KNOWLEDGE.md`. |
 | **v4.0** | 1 Des 2026 | • Migrasi penuh dari Google Apps Script ke **Vercel + Supabase PostgreSQL 17**.<br/>• Implementasi autentikasi PBKDF2-SHA256, 15m sliding session, RBAC 4 role, Time-Based PMO Handover, Frozen Gantt Timeline, Overall Progress KPI, dan 1-Click JSON Migration Importer (19 Proyek & 557 Request). |
